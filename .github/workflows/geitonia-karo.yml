@@ -636,8 +636,31 @@ jobs:
               fs.writeFileSync('menu/'+filename,Buffer.from(data,'base64'))
               return {filename,url:'https://raw.githubusercontent.com/'+process.env.GITHUB_REPOSITORY+'/main/menu/'+filename+'?v='+process.env.GITHUB_RUN_ID+'-'+process.env.GITHUB_RUN_ATTEMPT}
             })
-            fs.writeFileSync('menu/today.json',JSON.stringify({date:iso,images},null,2))
-            console.log(iso,rows.length,'dishes',images.length,'images')
+          // Render the same menu as readable email text. No recipient data or API keys here.
+            const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('{','&#123;').replaceAll('}','&#125;')
+            const descriptions=await page.evaluate(()=>{
+              const map={}
+              for(const n of document.querySelectorAll('#daily-menu-container column-unit[slot="1"] b')){
+                let next=n.nextElementSibling
+                while(next?.tagName==='BR')next=next.nextElementSibling
+                if(next?.matches('span.caption'))map[n.innerText.trim()]=next.innerText.trim()
+              }
+              return map
+            })
+            const dishes=rows.map(item=>{
+              const [label,price]=item.split('|').map(v=>v.trim())
+              const sub=descriptions[item]
+              return '<tr><td style="padding:13px 8px 13px 0;border-bottom:1px dotted #929676;color:#30391f;font:bold 20px/25px Georgia,serif">'+esc(label)+(sub?'<div style="font:15px/21px Arial,sans-serif;color:#51583e;padding-top:4px">'+esc(sub)+'</div>':'')+'</td><td valign="top" align="right" style="white-space:nowrap;padding:13px 0;border-bottom:1px dotted #929676;color:#30391f;font:18px/25px Arial,sans-serif">'+esc(price.replace(".",",").replace(/ *€$/,''))+'&nbsp;€</td></tr>'
+            }).join('')
+            const trim='<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'+Array.from({length:3},(_,y)=>'<tr>'+Array.from({length:24},(_,x)=>'<td height="16" bgcolor="'+['#fff5dc','#b1b293','#858f68'][(x%2)+(y%2)]+'" style="font-size:0;line-height:0">&nbsp;</td>').join('')+'</tr>').join('')+'</table>'
+            const html='<!doctype html><html lang="el"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Γειτονιά • '+stamp+'</title></head><body style="margin:0;background:#eeeede"><div style="display:none;max-height:0;overflow:hidden">Σήμερα στη Γειτονιά μαγειρεύουμε '+esc(rows.slice(0,3).map(x=>x.split('|')[0].trim().toLocaleLowerCase('el')).join(', '))+' και άλλα πιάτα.</div>'+
+            '<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center"><table role="presentation" width="100%" bgcolor="#fff5dc" style="max-width:600px;color:#30391f" cellpadding="0" cellspacing="0"><tr><td>'+trim+'</td></tr>'+
+            '<tr><td align="center" bgcolor="#747f51" style="padding:22px"><img width="202" alt="ΓΕΙΤΟΝΙΑ • ΚΥΨΕΛΗ 1992" style="display:block;color:white;font:16px Arial;max-width:100%" src="https://freight.cargo.site/t/original/i/X1574520526652821876862013479511/geitonia_logo.png"></td></tr>'+
+            '<tr><td align="center" style="padding:24px 6% 8px"><h1 style="font:italic 40px/48px Georgia,serif;margin:0 0 15px;color:#30391f">Μενού ημέρας</h1><div style="padding:10px 0;border-top:2px solid #39442b;border-bottom:2px solid #39442b;font:bold 17px Arial;color:#39442b">'+stamp+'</div><table width="100%" cellpadding="0" cellspacing="0" style="text-align:left">'+dishes+'</table></td></tr>'+
+            '<tr><td align="center" style="padding:22px 10px 26px;font:16px/26px Arial;color:#39442b"><a style="display:inline-block;background:#39442b;color:#fff5dc;font:bold 18px Arial;text-decoration:none;padding:15px 20px" href="tel:+302108251051">Παραγγελίες · 210 8251051</a><br><a style="color:#39442b;line-height:42px" href="tel:+302108215812">210 8215812</a><br>Κυψέλης 77, Αθήνα<br><a style="color:#39442b" href="'+source+'">Δείτε το μενού στο site</a></td></tr><tr><td>'+trim+'</td></tr>'+
+            '<tr><td align="center" style="padding:22px;font:14px/21px Arial;color:#39442b">Λαμβάνετε το μενού της Γειτονιάς στην Κυψέλη.<br><a style="color:#39442b" href="'+'{'+'{ unsubscribe }'+'}">Διαγραφή από τη λίστα</a></td></tr></table></td></tr></table></body></html>'
+            fs.writeFileSync('menu/today.json',JSON.stringify({date:iso,images,newsletter:html,dayLabel:stamp},null,2))
+          console.log(iso,rows.length,'dishes',images.length,'images')
            }finally{await browser.close()}
           }
           main().catch(e=>{console.error(e);process.exitCode=1})
