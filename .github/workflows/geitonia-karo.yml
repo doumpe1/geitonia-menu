@@ -2,8 +2,9 @@ name: Geitonia Karo
 on:
   workflow_dispatch:
   schedule:
-    - cron: '17 9 * * 1-6'
-      timezone: Europe/Athens
+    # UTC, Monday to Saturday. Athens 07:37 / 08:47 in winter, 08:37 / 09:47 in summer.
+    - cron: '37 5 * * 1-6'
+    - cron: '47 6 * * 1-6'
 permissions:
   contents: write
 concurrency: geitonia-karo
@@ -601,14 +602,33 @@ jobs:
            const source='https://geitoniakypseli.gr/menu-imeras'
            const iso=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Athens'}).format(new Date())
            const dayNum=new Date(iso+'T12:00Z').getUTCDay()
-           if(!dayNum||process.env.CLOSED?.split(',').map(d=>d.trim()).includes(iso))throw Error('Closed')
+           const closures = (process.env.CLOSED || '').split(',').map(d=>d.trim())
+           if(!dayNum || closures.includes(iso) || ['2027-01-01','2027-01-02','2027-01-03'].includes(iso)){
+             console.log('Closed', iso)
+             return
+           }
+           if(process.env.GITHUB_EVENT_NAME==='schedule' && fs.existsSync('menu/today.json')){
+             let previous
+             try { previous=JSON.parse(fs.readFileSync('menu/today.json','utf8')) } catch { console.warn('Rebuilding invalid index') }
+             if(previous?.date===iso && previous.newsletter && previous.images?.length && previous.images.every(i=>fs.existsSync('menu/'+i.filename))){
+               console.log('Already generated',iso)
+               return
+             }
+           }
            const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome'})
            try{
             const page=await browser.newPage({timezoneId:'Europe/Athens'})
             await page.goto(source,{waitUntil:'domcontentloaded',timeout:30000})
             const day=['Κυριακή','Δευτέρα','Τρίτη','Τετάρτη','Πέμπτη','Παρασκευή','Σάββατο'][new Date(iso+'T12:00Z').getUTCDay()]
             const stamp=day+' '+iso.slice(8)+'.'+iso.slice(5,7)
-            await page.waitForFunction(s=>document.querySelector('#daily-menu-container')?.innerText.includes(s),stamp,{timeout:15000})
+            await page.waitForFunction(s=>{
+              const text=document.querySelector('#daily-menu-container')?.innerText || ''
+              return text.includes(s) || /κλειστ/i.test(text)
+            },stamp,{timeout:30000})
+            if(await page.locator('#daily-menu-container').first().innerText().then(t=>/κλειστ/i.test(t))){
+              console.log('Closed on Cargo',iso)
+              return
+            }
             const rows=await page.evaluate(()=>{
              const root=document.querySelector('#daily-menu-container')
              if(/κλειστ/i.test(root.innerText))return []
@@ -670,6 +690,10 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add menu/today.json menu/karo-*.jpg
+          if git diff --cached --quiet; then
+            echo 'No menu update needed' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           git commit -m 'Update daily menu images'
           git push origin HEAD:main
           echo "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/menu/today.json" >> "$GITHUB_STEP_SUMMARY"
